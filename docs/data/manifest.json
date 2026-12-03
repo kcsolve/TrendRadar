@@ -1,0 +1,102 @@
+{
+  "generated_at": "2026-12-03T15:43:26.075605+08:00",
+  "generated_at_display": "2026-12-03 15:43:26 (UTC+8)",
+  "version": "3.0.3",
+  "is_sample": true,
+  "config": {
+    "mode": "daily",
+    "rank_threshold": 5,
+    "weights": {
+      "rank": 0.6,
+      "frequency": 0.3,
+      "hotness": 0.1
+    },
+    "platforms": [
+      {
+        "id": "toutiao",
+        "name": "今日头条"
+      },
+      {
+        "id": "baidu",
+        "name": "百度热搜"
+      },
+      {
+        "id": "wallstreetcn-hot",
+        "name": "华尔街见闻"
+      },
+      {
+        "id": "thepaper",
+        "name": "澎湃新闻"
+      },
+      {
+        "id": "bilibili-hot-search",
+        "name": "bilibili 热搜"
+      },
+      {
+        "id": "cls-hot",
+        "name": "财联社热门"
+      },
+      {
+        "id": "ifeng",
+        "name": "凤凰网"
+      },
+      {
+        "id": "tieba",
+        "name": "贴吧"
+      },
+      {
+        "id": "weibo",
+        "name": "微博"
+      },
+      {
+        "id": "douyin",
+        "name": "抖音"
+      },
+      {
+        "id": "zhihu",
+        "name": "知乎"
+      }
+    ],
+    "word_group_count": 33,
+    "filter_word_count": 3
+  },
+  "dates": [
+    {
+      "date": "2026-12-03",
+      "date_label": "2026年12月03日（範例預覽）",
+      "total_news": 6,
+      "matched_news": 5,
+      "new_news": 0,
+      "active_platforms": 5,
+      "batch_count": 1,
+      "is_sample": true
+    }
+  ],
+  "trend_series": [
+    {
+      "date": "2026-12-03",
+      "short_date": "12-03",
+      "total_news": 6,
+      "matched_news": 5,
+      "new_news": 0,
+      "active_platforms": 5
+    }
+  ],
+  "top_keywords_recent": [
+    {
+      "group_key": "ai 人工智能",
+      "total_count": 3,
+      "days_appeared": 1
+    },
+    {
+      "group_key": "DeepSeek 梁文锋",
+      "total_count": 1,
+      "days_appeared": 1
+    },
+    {
+      "group_key": "哪吒 饺子 杨宇",
+      "total_count": 1,
+      "days_appeared": 1
+    }
+  ]
+}

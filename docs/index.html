@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TrendRadar · 每日全網熱點雷達</title>
+  <meta name="description" content="基於 TrendRadar 與 GitHub Actions 零伺服器每日自動更新的全網熱點聚合與趨勢分析靜態網站。" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" opacity="0.35"/>
+              <circle cx="12" cy="12" r="5" stroke="currentColor" stroke-width="2" opacity="0.65"/>
+              <path d="M12 12L18.5 5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              <circle cx="12" cy="12" r="2" fill="currentColor"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">TrendRadar <span class="brand-badge">Daily Static</span></h1>
+            <p class="brand-sub" id="lastUpdated">正在載入最新資料…</p>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <label class="date-picker-wrap" for="dateSelect">
+            <span class="sr-only">選擇日期</span>
+            <select id="dateSelect" class="date-select" aria-label="選擇日期"></select>
+          </label>
+          <button id="themeToggle" class="icon-btn" type="button" title="切換深色 / 淺色主題" aria-label="切換深色 / 淺色主題">
+            <span id="themeIcon">🌙</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Sample Preview Notice (hidden automatically once real crawled output/ exists) -->
+    <div id="sampleBanner" class="sample-banner hidden" role="status">
+      <div class="container sample-banner-inner">
+        <span>
+          <strong>範例預覽模式：</strong>目前倉庫尚未累積每日爬取記錄，頁面先以內建快照預覽。前往 GitHub Repo 的
+          <strong>Actions → Daily Hot News &amp; Pages → Run workflow</strong> 即可立即抓取當日最新熱點並自動部署！
+        </span>
+      </div>
+    </div>
+
+    <main class="container main-content">
+      <!-- KPI Overview Cards -->
+      <section class="kpi-grid" id="kpiGrid" aria-label="當日重點指標">
+        <article class="kpi-card">
+          <div class="kpi-label">關注詞命中熱點</div>
+          <div class="kpi-value" id="kpiMatched">-</div>
+          <div class="kpi-sub" id="kpiMatchedSub">依據 frequency_words.txt</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">全網收錄新聞總數</div>
+          <div class="kpi-value" id="kpiTotal">-</div>
+          <div class="kpi-sub" id="kpiTotalSub">跨平台去重統計</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">監控覆蓋平台</div>
+          <div class="kpi-value" id="kpiPlatforms">-</div>
+          <div class="kpi-sub" id="kpiPlatformsSub">主流熱搜來源</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">最新批次 / 新增</div>
+          <div class="kpi-value" id="kpiBatches">-</div>
+          <div class="kpi-sub" id="kpiBatchesSub">GitHub Actions 自動排程</div>
+        </article>
+      </section>
+
+      <!-- Navigation Tabs -->
+      <nav class="tabs" role="tablist" aria-label="功能分頁">
+        <button class="tab-btn active" data-tab="topics" role="tab" aria-selected="true">
+          🔥 關鍵字精選 <span class="tab-count" id="tabCountTopics">0</span>
+        </button>
+        <button class="tab-btn" data-tab="all" role="tab" aria-selected="false">
+          🌐 全網熱榜 <span class="tab-count" id="tabCountAll">0</span>
+        </button>
+        <button class="tab-btn" data-tab="insights" role="tab" aria-selected="false">
+          📊 數據洞察
+        </button>
+        <button class="tab-btn" data-tab="architecture" role="tab" aria-selected="false">
+          ⚙️ 架構與設定
+        </button>
+      </nav>
+
+      <!-- TAB 1: Keyword Groups -->
+      <section id="panel-topics" class="tab-panel active" role="tabpanel">
+        <div class="panel-toolbar">
+          <div class="pills-scroll" id="groupPills" aria-label="快速跳轉關注詞組"></div>
+        </div>
+        <div id="topicsContainer" class="topics-grid"></div>
+      </section>
+
+      <!-- TAB 2: All Platforms Explorer -->
+      <section id="panel-all" class="tab-panel" role="tabpanel">
+        <div class="explorer-controls">
+          <div class="search-box">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input
+              type="search"
+              id="searchInput"
+              placeholder="搜尋新聞標題、關鍵字或平台名稱…"
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="explorer-filters">
+            <select id="sortSelect" class="control-select" aria-label="排序方式">
+              <option value="weight">按綜合熱度權重</option>
+              <option value="rank">按最高排名</option>
+              <option value="count">按上榜次數</option>
+            </select>
+
+            <label class="toggle-chip">
+              <input type="checkbox" id="onlyMatchedToggle" />
+              <span>僅看關注詞</span>
+            </label>
+
+            <label class="toggle-chip">
+              <input type="checkbox" id="onlyNewToggle" />
+              <span>僅看新增</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="pills-scroll platform-pills" id="platformPills" aria-label="平台篩選"></div>
+
+        <div class="result-meta" id="explorerMeta"></div>
+        <div id="allNewsContainer" class="news-list"></div>
+        <div class="load-more-wrap hidden" id="loadMoreWrap">
+          <button id="loadMoreBtn" class="btn-secondary" type="button">顯示更多新聞</button>
+        </div>
+      </section>
+
+      <!-- TAB 3: Analytics & Insights -->
+      <section id="panel-insights" class="tab-panel" role="tabpanel">
+        <div class="insights-grid">
+          <article class="card insight-card span-2">
+            <div class="card-header">
+              <h2>多日熱點趨勢走勢</h2>
+              <span class="card-hint">近 14 日收錄總量 vs 關注詞命中數</span>
+            </div>
+            <div id="trendChart" class="chart-wrap"></div>
+          </article>
+
+          <article class="card insight-card">
+            <div class="card-header">
+              <h2>各平台活躍度對比</h2>
+              <span class="card-hint">當日收錄量與關注詞命中數</span>
+            </div>
+            <div id="platformBars" class="bars-list"></div>
+          </article>
+
+          <article class="card insight-card">
+            <div class="card-header">
+              <h2>跨平台共同焦點</h2>
+              <span class="card-hint">同時登上 2 個以上平台的關注主題</span>
+            </div>
+            <div id="crossPlatformList" class="cross-list"></div>
+          </article>
+
+          <article class="card insight-card span-2">
+            <div class="card-header">
+              <h2>近 7 日熱門關注詞排行</h2>
+              <span class="card-hint">累計命中條數與出現天數</span>
+            </div>
+            <div id="recentKeywordsList" class="keyword-rank-grid"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 4: Architecture & Config -->
+      <section id="panel-architecture" class="tab-panel" role="tabpanel">
+        <div class="arch-grid">
+          <article class="card">
+            <div class="card-header">
+              <h2>零伺服器每日自動更新流程</h2>
+              <span class="card-hint">GitHub Actions + GitHub Pages</span>
+            </div>
+            <ol class="pipeline-steps">
+              <li>
+                <strong>定時排程觸發</strong>
+                <p>透過 <code>.github/workflows/crawler.yml</code> 的 Cron 排程每日自動啟動（無需租用伺服器）。</p>
+              </li>
+              <li>
+                <strong>多平台抓取與去重</strong>
+                <p>執行 <code>python main.py</code> 從 11+ 個主流平台拉取熱搜榜單，並以純文字檔保存至 <code>output/</code>。</p>
+              </li>
+              <li>
+                <strong>權重計算與靜態編譯</strong>
+                <p>執行 <code>python scripts/build_pages.py</code> 彙整歷史日期、計算複合熱度與跨平台洞察，輸出至 <code>docs/data/</code>。</p>
+              </li>
+              <li>
+                <strong>自動提交與靜態發布</strong>
+                <p>將歷史資料回寫 Git 倉庫作為輕量儲存層，並透過 <code>actions/deploy-pages</code> 自動更新本網頁。</p>
+              </li>
+            </ol>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <h2>目前生效權重演算法與配置</h2>
+              <span class="card-hint">讀取自 config/config.yaml</span>
+            </div>
+            <div id="configSummary" class="config-summary"></div>
+          </article>
+
+          <article class="card span-2">
+            <div class="card-header">
+              <h2>監控平台清單</h2>
+              <span class="card-hint">可於 config/config.yaml 自由增減</span>
+            </div>
+            <div id="configPlatforms" class="platform-tags"></div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <span>
+          Powered by <strong>TrendRadar</strong> <span id="footerVersion"></span> · 零伺服器 GitHub Pages 靜態自動更新
+        </span>
+        <span class="footer-links">
+          <a href="https://github.com/kcsolve/TrendRadar" target="_blank" rel="noopener noreferrer">GitHub 倉庫</a>
+          ·
+          <a href="https://github.com/kcsolve/TrendRadar/actions" target="_blank" rel="noopener noreferrer">手動觸發更新</a>
+        </span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

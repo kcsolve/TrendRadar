@@ -1,27 +1,36 @@
-name: Hot News Crawler
+name: Daily Hot News & GitHub Pages
 
 on:
   schedule:
-    # 我们使用的是 github 官方提供的资源来进行的推送，而每个账号的资源是限额的，为了不被官方判定为滥用而面临封号的风险，不建议比半小时更低
-    - cron: "0 * * * *" # 每小时整点运行一次(实际有偏差) 或者 "*/30 * * * *" (每半小时执行一次) 或者 "*/30 0-14 * * *"(每天早上 8 点到晚上 10 点期间，每半小时运行一次)
+    # 每日自動更新（UTC 00:00 = 香港 / 台北時間 08:00）
+    # 如想一日兩更（08:00 及 20:00），可改為 "0 0,12 * * *"
+    - cron: "0 0 * * *"
   workflow_dispatch:
 
-# 添加权限设置
+# GitHub Pages 與自動提交所需權限
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+# 避免併發部署衝突
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
 
 jobs:
-  crawl:
+  crawl-and-build:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+          cache: "pip"
 
       - name: Install dependencies
         run: |
@@ -30,23 +39,18 @@ jobs:
 
       - name: Verify required files
         run: |
-          echo "🔍 检查必需的配置文件..."
-
+          echo "🔍 檢查必需的設定檔..."
           if [ ! -f config/config.yaml ]; then
-            echo "❌ 错误: config/config.yaml 文件不存在"
-            echo "请参考项目文档创建配置文件"
+            echo "❌ 錯誤: config/config.yaml 不存在"
             exit 1
           fi
-
           if [ ! -f config/frequency_words.txt ]; then
-            echo "❌ 错误: config/frequency_words.txt 文件不存在"
-            echo "请参考项目文档创建频率词配置文件"
+            echo "❌ 錯誤: config/frequency_words.txt 不存在"
             exit 1
           fi
+          echo "✅ 設定檔檢查通過"
 
-          echo "✅ 配置文件检查通过"
-
-      - name: Run crawler
+      - name: Run TrendRadar crawler
         env:
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -64,9 +68,31 @@ jobs:
           GITHUB_ACTIONS: true
         run: python main.py
 
-      - name: Commit and push if changes
+      - name: Build GitHub Pages static dataset
+        run: python scripts/build_pages.py
+
+      - name: Commit and push updated data
         run: |
-          git config --global user.name 'GitHub Actions'
-          git config --global user.email 'actions@github.com'
-          git add -A
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto update by GitHub Actions at $(TZ=Asia/Shanghai date)" && git push)
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+          git add output/ docs/data/ docs/.nojekyll index.html
+          git diff --staged --quiet || (git commit -m "chore: daily trend update $(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M')" && git push)
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "docs"
+
+  deploy:
+    needs: crawl-and-build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
