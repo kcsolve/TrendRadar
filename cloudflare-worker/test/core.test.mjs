@@ -9,8 +9,10 @@ import {
   aggregateDayData,
   fingerprintNews,
 } from "../src/matcher.js";
-import { formatTelegramMessages } from "../src/telegram.js";
+import { formatTelegramMessages, buildDashboardKeyboard } from "../src/telegram.js";
+import { selectDigestFocusItems } from "../src/ai.js";
 import { analyzeBatchAuthenticity } from "../src/authenticity.js";
+import { renderDashboardHtml } from "../src/dashboard.js";
 import { KEYWORD_GROUPS, GLOBAL_FILTER_WORDS, INCIDENT_RULES, WEIGHT_CONFIG } from "../src/config.js";
 
 test("parseRssOrAtom parses both RSS 2.0 and Atom feeds cleanly", () => {
@@ -104,17 +106,27 @@ test("aggregateDayData deduplicates against sentIndex and formats Telegram messa
   assert.equal(newlyMatchedItems[0].platformId, "techcrunch");
   assert.equal(dayRecord.summary.matchedNews, 2);
 
-  dayRecord.aiDigest = { provider: "test", model: "llama", text: "【一句話總覽】AI 與香港金融持續共振。" };
+  dayRecord.aiDigest = {
+    provider: "test",
+    model: "llama",
+    text: "【一句話總覽】港股與全球科技焦點同步升溫。\n【⚠️ 疑似公關軟文／買榜／帶風向排查】今日全網焦點未見明顯買榜異常。",
+  };
+  const focusItems = selectDigestFocusItems(dayRecord, { pushMode: "daily" });
+  assert.equal(focusItems.length, 2);
+
   const msgs = formatTelegramMessages({
     dayRecord,
+    focusItems,
     pushMode: "daily",
-    maxItemsPerGroup: 5,
-    dashboardUrl: "https://trendradar-edge.example.workers.dev",
   });
   assert.equal(msgs.length, 1);
-  assert.ok(msgs[0].includes("AI 重點精華"));
-  assert.ok(msgs[0].includes("香港電台・財經"));
-  assert.ok(msgs[0].includes("TechCrunch"));
+  assert.ok(msgs[0].includes("每日全網熱點 AI 摘要"));
+  assert.ok(msgs[0].includes("港股與全球科技焦點同步升溫"));
+  // Should ONLY send AI summary, not raw long headline list
+  assert.ok(!msgs[0].includes("【港股・美股・宏觀財經】"));
+
+  const kb = buildDashboardKeyboard("https://trendradar-edge.kcsolve.workers.dev/");
+  assert.equal(kb.inline_keyboard[0][0].url, "https://trendradar-edge.kcsolve.workers.dev/");
 });
 
 test("analyzeBatchAuthenticity flags commercial astroturfing/ads and verifies multi-source news", () => {
@@ -200,16 +212,12 @@ test("classifyIncident isolates accidents/disasters/casualties and ignores figur
   });
 
   assert.equal(dayRecord.summary.incidentNews, 1);
-  const msgs = formatTelegramMessages({
-    dayRecord,
-    pushMode: "daily",
-    maxItemsPerGroup: 5,
-    includeIncidents: true,
-  });
-  assert.equal(msgs.length, 1);
-  assert.ok(msgs[0].includes("【意外・災難・人身事故】"));
-  // Should not duplicate the same HK accident under 香港民生與政策 in Telegram
-  assert.ok(!msgs[0].includes("【香港民生與政策】"));
+  // Incident should stay separated from main AI summary digest
+  assert.equal(selectDigestFocusItems(dayRecord, { pushMode: "daily" }).length, 0);
+
+  // Dashboard places 意外／災難／事故 tab LAST
+  const html = renderDashboardHtml();
+  assert.ok(html.indexOf('data-tab="flagged"') < html.indexOf('data-tab="incidents"'));
 });
 
 

@@ -22,19 +22,19 @@ HIDE_HIGH_RISK_IN_TELEGRAM = "false"
 # 設為 "true" 會喺 Telegram 單獨開一區「🚨 意外・災難・人身事故」；設為 "false" 則只在網頁看板分類顯示
 INCLUDE_INCIDENTS_IN_TELEGRAM = "true"
 # 若部署後有自訂網域或 workers.dev 網址，填上後 Telegram 訊息底部會附帶看板連結
-DASHBOARD_URL = ""
+DASHBOARD_URL = "https://trendradar-edge.kcsolve.workers.dev"
 # AI 摘要設定（二選一）：
 # 方式 1：啟用下方 [ai] binding（Cloudflare Workers AI 免費額度，免額外 Key）
 # 方式 2：用 Secrets 設定 AI_API_KEY + AI_API_BASE + AI_MODEL（OpenAI / Gemini 相容介面）
 ENABLE_AI_SUMMARY = "true"
-WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+WORKERS_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
 # Cloudflare KV（免費版每日 10 萬次讀取、1,000 次寫入；本程式每次只用 3 讀 3 寫）
 # 部署前先執行：npx wrangler kv namespace create TREND_KV
 # 然後將回傳嘅 id 填入下方 id 欄位
 [[kv_namespaces]]
 binding = "TREND_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "7b7373495a694982b39035d6788cba5d"
 
 # Cloudflare Workers AI（內建免費額度，唔想開可註解以下兩行）
 [ai]

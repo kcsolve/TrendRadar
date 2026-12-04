@@ -14,6 +14,7 @@ const SOURCE_TIER = {
   // 公營媒體／專業財經／強編輯審核
   "rthk-local": "credible",
   "rthk-finance": "credible",
+  "rthk-international": "credible",
   "rthk-greaterchina": "credible",
   "mingpao-ins": "credible",
   "bbc-world": "credible",

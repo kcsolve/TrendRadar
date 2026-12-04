@@ -1,8 +1,11 @@
 /**
- * Telegram Bot 精準推播器（支援 HTML 格式與 4096 字元安全分批）
+ * Telegram Bot 精簡推播器
+ * - 只發放「全網熱點 AI 摘要＋風向排查」（唔洗版貼長清單）
+ * - 訊息最底直接附帶一粒 Inline Button 按鈕一鍵打開網頁看板
  */
 
 const MAX_TELEGRAM_LEN = 3900;
+const DEFAULT_DASHBOARD_URL = "https://trendradar-edge.kcsolve.workers.dev/";
 
 export function escapeHtml(str) {
   return String(str || "")
@@ -12,168 +15,85 @@ export function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function categoryBadge(cat) {
-  if (cat === "hk") return "🇭🇰";
-  if (cat === "global") return "🌍";
-  return "🔥";
+/**
+ * 將 AI 輸出的純文字段落標題（【...】）或殘留 Markdown 粗體轉為乾淨 Telegram HTML 粗體
+ */
+export function formatDigestToTelegramHtml(text) {
+  let escaped = escapeHtml(text || "");
+  // Convert any **bold** into <b>bold</b>
+  escaped = escaped.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  // Bold section headers like 【一句話總覽】 when on their own line
+  escaped = escaped.replace(/^(【[^】]+】)$/gm, "<b>$1</b>");
+  return escaped;
 }
 
-function authenticityTag(item) {
-  const level = item.authenticity?.level;
-  if (level === "high_risk") return "🔴[疑似買榜/廣告] ";
-  if (level === "caution") return "🟡[疑似帶風向] ";
-  if (level === "verified") return "🟢 ";
-  return "";
+export function buildDashboardKeyboard(dashboardUrl) {
+  const url = (dashboardUrl || DEFAULT_DASHBOARD_URL).trim();
+  if (!url) return undefined;
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: "🌐 即刻打開 TrendRadar 完整看板",
+          url,
+        },
+      ],
+    ],
+  };
 }
 
 export function formatTelegramMessages({
   dayRecord,
-  pushMode,
-  maxItemsPerGroup = 5,
-  dashboardUrl = "",
-  hideHighRisk = false,
-  includeIncidents = true,
+  focusItems = [],
+  pushMode = "daily",
 }) {
-  const { date, latestTimeLabel, summary, wordGroups, incidentNews = [], aiDigest } = dayRecord;
-  const modeLabel = pushMode === "incremental" ? "即時異動監控" : "每日情報精選";
+  const { date, latestTimeLabel, summary, aiDigest } = dayRecord;
 
-  const blocks = [];
-
-  // Header
-  const c = summary.categoryCounts || {};
-  const incidentNote =
-    summary.incidentNews > 0 ? `｜🚨 意外/災難 <b>${summary.incidentNews}</b>` : "";
-  const flagNote =
-    summary.flaggedNews > 0
-      ? `｜⚠️ 疑似軟文/風向 <b>${summary.flaggedNews}</b>`
-      : "";
-  blocks.push(
-    [
-      `📡 <b>TrendRadar Edge · ${escapeHtml(modeLabel)}</b>`,
-      `🗓 ${escapeHtml(date)} ${escapeHtml(latestTimeLabel)} (HKT)`,
-      `📊 關注命中 <b>${summary.matchedNews}</b> 條（新增 <b>${summary.newMatchedNews}</b>）｜🇭🇰 ${c.hk || 0} · 🌍 ${c.global || 0} · 🔥 ${c.cn || 0}${incidentNote}${flagNote}`,
-    ].join("\n")
-  );
-
-  // AI Digest (if available)
-  if (aiDigest && aiDigest.text) {
-    blocks.push(`🤖 <b>AI 重點精華與風向審計</b>\n${escapeHtml(aiDigest.text)}`);
-  }
-
-  let includedAnyItem = false;
-
-  // Dedicated Incidents / Disasters Section (isolated from regular tech/finance topics)
-  if (includeIncidents && incidentNews.length > 0) {
-    const incidents =
-      pushMode === "incremental"
-        ? incidentNews.filter((i) => i.isNewInBatch)
-        : incidentNews;
-
-    if (incidents.length > 0) {
-      includedAnyItem = true;
-      const lines = [`\n🚨 <b>【意外・災難・人身事故】</b>（${incidents.length} 條）`];
-      const shown = incidents.slice(0, maxItemsPerGroup);
-      shown.forEach((item, idx) => {
-        const badge = categoryBadge(item.category);
-        const newTag = item.isNewInBatch ? "🆕 " : "";
-        const subTag =
-          item.incidentSubtypes && item.incidentSubtypes.length
-            ? `[${escapeHtml(item.incidentSubtypes[0])}] `
-            : "";
-        const titleSafe = escapeHtml(item.title);
-        const titlePart = item.url
-          ? `<a href="${escapeHtml(item.url)}">${titleSafe}</a>`
-          : titleSafe;
-        lines.push(
-          `${idx + 1}. ${newTag}${badge} <b>${subTag}</b><i>[${escapeHtml(item.platformName)}]</i> ${titlePart}`
-        );
-      });
-      if (incidents.length > shown.length) {
-        lines.push(`   <i>…另有 ${incidents.length - shown.length} 條事故快訊，請到網頁看板「意外／災難」分頁查閱</i>`);
-      }
-      blocks.push(lines.join("\n"));
-    }
-  }
-
-  // Regular Keyword groups (exclude items already listed under dedicated Incidents section to avoid duplication)
-  for (const grp of wordGroups) {
-    let items =
-      pushMode === "incremental"
-        ? grp.items.filter((i) => i.isNewInBatch)
-        : grp.items;
-
-    if (includeIncidents) {
-      items = items.filter((i) => !i.isIncident);
-    }
-
-    if (hideHighRisk) {
-      items = items.filter((i) => i.authenticity?.level !== "high_risk");
-    }
-
-    if (items.length === 0) continue;
-    includedAnyItem = true;
-
-    const lines = [`\n<b>【${escapeHtml(grp.key)}】</b>（${items.length} 條）`];
-    const shown = items.slice(0, maxItemsPerGroup);
-
-    shown.forEach((item, idx) => {
-      const badge = categoryBadge(item.category);
-      const newTag = item.isNewInBatch ? "🆕 " : "";
-      const riskTag = authenticityTag(item);
-      const titleSafe = escapeHtml(item.title);
-      const titlePart = item.url
-        ? `<a href="${escapeHtml(item.url)}">${titleSafe}</a>`
-        : titleSafe;
-      lines.push(
-        `${idx + 1}. ${newTag}${riskTag}${badge} <i>[${escapeHtml(item.platformName)}]</i> ${titlePart}`
-      );
-    });
-
-    if (items.length > shown.length) {
-      lines.push(`   <i>…另有 ${items.length - shown.length} 條，請到網頁看板瀏覽</i>`);
-    }
-
-    blocks.push(lines.join("\n"));
-  }
-
-  if (!includedAnyItem) {
+  if (pushMode === "incremental" && focusItems.length === 0) {
     return [];
   }
 
-  if (dashboardUrl) {
-    blocks.push(
-      `\n🌐 <a href="${escapeHtml(dashboardUrl)}">打開 TrendRadar 網頁看板（查閱完整清單與 AI 精華）</a>`
-    );
+  const c = summary?.categoryCounts || {};
+  const flagNote =
+    summary?.flaggedNews > 0 ? `｜⚠️ 標記疑似軟文/風向 <b>${summary.flaggedNews}</b>` : "";
+  const header = [
+    `📡 <b>TrendRadar · 每日全網熱點 AI 摘要</b>`,
+    `🗓 ${escapeHtml(date)} ${escapeHtml(latestTimeLabel)} (HKT)`,
+    `📊 收錄 <b>${summary?.totalNews || 0}</b> 條（關注命中 <b>${summary?.matchedNews || 0}</b>）｜🇭🇰 ${c.hk || 0} · 🌍 ${c.global || 0} · 🔥 ${c.cn || 0}${flagNote}`,
+  ].join("\n");
+
+  let body = "";
+  if (aiDigest && aiDigest.text) {
+    body = formatDigestToTelegramHtml(aiDigest.text);
+  } else if (focusItems.length > 0) {
+    const fallbackLines = focusItems.slice(0, 6).map((item, idx) => {
+      const titleSafe = escapeHtml(item.title);
+      const linkPart = item.url
+        ? `<a href="${escapeHtml(item.url)}">${titleSafe}</a>`
+        : titleSafe;
+      return `${idx + 1}. <i>[${escapeHtml(item.platformName)}]</i> ${linkPart}`;
+    });
+    body = `<i>（AI 摘要暫時不可用，以下列出最高權重全網焦點）</i>\n${fallbackLines.join("\n")}`;
+  } else {
+    return [];
   }
 
-  // Split safely under Telegram 4096 char limit
+  const fullText = `${header}\n\n${body}`;
+  if (fullText.length <= MAX_TELEGRAM_LEN) {
+    return [fullText];
+  }
+
   const messages = [];
-  let current = "";
-  for (const block of blocks) {
-    const candidate = current ? `${current}\n\n${block}` : block;
-    if (candidate.length <= MAX_TELEGRAM_LEN) {
-      current = candidate;
+  let chunk = "";
+  for (const line of fullText.split("\n")) {
+    if ((chunk + "\n" + line).length > MAX_TELEGRAM_LEN) {
+      if (chunk) messages.push(chunk);
+      chunk = line;
     } else {
-      if (current) messages.push(current);
-      if (block.length <= MAX_TELEGRAM_LEN) {
-        current = block;
-      } else {
-        // Hard split oversized single block by lines
-        let chunk = "";
-        for (const line of block.split("\n")) {
-          if ((chunk + "\n" + line).length > MAX_TELEGRAM_LEN) {
-            if (chunk) messages.push(chunk);
-            chunk = line;
-          } else {
-            chunk = chunk ? `${chunk}\n${line}` : line;
-          }
-        }
-        current = chunk;
-      }
+      chunk = chunk ? `${chunk}\n${line}` : line;
     }
   }
-  if (current) messages.push(current);
-
+  if (chunk) messages.push(chunk);
   return messages;
 }
 
@@ -187,25 +107,32 @@ export async function sendTelegramDigest(env, payload) {
 
   const messages = formatTelegramMessages(payload);
   if (messages.length === 0) {
-    return { sent: false, reason: "No matching items to push", count: 0 };
+    return { sent: false, reason: "No AI summary or focus items to push", count: 0 };
   }
 
   const endpoint = `https://api.telegram.org/bot${token}/sendMessage`;
+  const replyMarkup = buildDashboardKeyboard(payload.dashboardUrl || env.DASHBOARD_URL);
   const results = [];
 
   for (let i = 0; i < messages.length; i++) {
+    const isLast = i === messages.length - 1;
     const text =
       messages.length > 1 ? `${messages[i]}\n\n<i>(${i + 1}/${messages.length})</i>` : messages[i];
+
+    const body = {
+      chat_id: chatId,
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    };
+    if (isLast && replyMarkup) {
+      body.reply_markup = replyMarkup;
+    }
 
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-      }),
+      body: JSON.stringify(body),
     });
 
     const data = await res.json();

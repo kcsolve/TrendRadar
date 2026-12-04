@@ -13,7 +13,7 @@ import {
 } from "./config.js";
 import { collectAllSources } from "./collectors.js";
 import { aggregateDayData } from "./matcher.js";
-import { generateAiDigest } from "./ai.js";
+import { selectDigestFocusItems, generateAiDigest } from "./ai.js";
 import { sendTelegramDigest } from "./telegram.js";
 import {
   loadSentIndex,
@@ -70,33 +70,27 @@ export async function runPipeline(env, options = {}) {
     weightConfig: WEIGHT_CONFIG,
   });
 
-  // 4. 決定需要 AI 摘要與推播的焦點新聞
-  const focusItems =
-    pushMode === "incremental"
-      ? newlyMatchedItems
-      : dayRecord.allNews.filter((i) => i.matchedGroups.length > 0 || i.isIncident);
+  // 4. 均衡挑選全網多領域焦點（香港／海外／內地＋風險項目）並生成 AI 摘要與風向排查
+  const focusItems = selectDigestFocusItems(dayRecord, { pushMode, maxItems: 42 });
 
+  let aiError = null;
   if (focusItems.length > 0) {
     const aiDigest = await generateAiDigest(env, dayRecord, focusItems);
     if (aiDigest && aiDigest.text) {
       dayRecord.aiDigest = aiDigest;
+    } else if (aiDigest && aiDigest.error) {
+      aiError = aiDigest.error;
     }
   }
 
-  // 5. 發送 Telegram 推播
+  // 5. 發送 Telegram 推播（僅發放全網 AI 摘要 + 底部看板直達按鈕）
   let telegramResult = { sent: false, reason: "Skipped by option", count: 0 };
   if (shouldPushTelegram) {
-    const hideHighRisk =
-      String(env.HIDE_HIGH_RISK_IN_TELEGRAM || "false").toLowerCase() === "true";
-    const includeIncidents =
-      String(env.INCLUDE_INCIDENTS_IN_TELEGRAM || "true").toLowerCase() !== "false";
     telegramResult = await sendTelegramDigest(env, {
       dayRecord,
+      focusItems,
       pushMode,
-      maxItemsPerGroup: maxPerGroup,
-      dashboardUrl: env.DASHBOARD_URL || options.originUrl || "",
-      hideHighRisk,
-      includeIncidents,
+      dashboardUrl: env.DASHBOARD_URL || options.originUrl || "https://trendradar-edge.kcsolve.workers.dev/",
     });
   }
 
@@ -120,6 +114,8 @@ export async function runPipeline(env, options = {}) {
     summary: dayRecord.summary,
     failedSources,
     hasAiDigest: Boolean(dayRecord.aiDigest && dayRecord.aiDigest.text),
+    aiModel: dayRecord.aiDigest?.model || null,
+    aiError,
     telegram: telegramResult,
   };
 }

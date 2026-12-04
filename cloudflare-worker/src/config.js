@@ -22,10 +22,10 @@ export const SOURCES = {
       limit: 20,
     },
     {
-      id: "rthk-greaterchina",
-      name: "香港電台・大中華",
+      id: "rthk-international",
+      name: "香港電台・國際",
       category: "hk",
-      url: "https://rthk.hk/rthk/news/rss/c_expressnews_cgreaterchina.xml",
+      url: "https://rthk.hk/rthk/news/rss/c_expressnews_cinternational.xml",
       limit: 15,
     },
     {
@@ -43,7 +43,8 @@ export const SOURCES = {
       id: "hackernews",
       name: "Hacker News",
       category: "global",
-      url: "https://hnrss.org/frontpage",
+      type: "hn-algolia",
+      url: "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=20",
       limit: 20,
     },
     {
@@ -381,6 +382,8 @@ export const INCIDENT_RULES = {
     "小说",
     "動漫",
     "动漫",
+    "cyberattack",
+    "cryptography",
   ],
 };
 

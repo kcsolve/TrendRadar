@@ -106,6 +106,27 @@ async function fetchWithTimeout(url, timeoutMs = 8000) {
 }
 
 async function fetchRssSource(source) {
+  if (source.type === "hn-algolia") {
+    const res = await fetchWithTimeout(source.url, 8000);
+    const json = await res.json();
+    const hits = Array.isArray(json?.hits) ? json.hits : [];
+    const items = hits
+      .slice(0, source.limit || 20)
+      .map((h, idx) => ({
+        title: decodeHtmlEntities(h.title || ""),
+        url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
+        mobileUrl: "",
+        rank: idx + 1,
+        platformId: source.id,
+        platformName: source.name,
+        category: source.category,
+        publishedAt: h.created_at || "",
+        summary: h.points ? `Hacker News 熱度 ${h.points} pts · ${h.num_comments || 0} 則討論` : "",
+      }))
+      .filter((x) => x.title);
+    return { source, items };
+  }
+
   const res = await fetchWithTimeout(source.url, 8000);
   const xml = await res.text();
   const items = parseRssOrAtom(xml, source);
