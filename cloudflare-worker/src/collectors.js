@@ -5,7 +5,7 @@
  */
 
 const USER_AGENT =
-  "Mozilla/5.0 (compatible; TrendRadarEdge/2.0; +https://github.com/kcsolve/TrendRadar)";
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 export function decodeHtmlEntities(str) {
   if (!str) return "";
@@ -77,6 +77,7 @@ export function parseRssOrAtom(xmlText, source) {
       platformId: source.id,
       platformName: source.name,
       category: source.category,
+      lang: source.lang || "zh",
       publishedAt: pubDate || "",
       summary,
     });
@@ -85,24 +86,37 @@ export function parseRssOrAtom(xmlText, source) {
   return items;
 }
 
-async function fetchWithTimeout(url, timeoutMs = 8000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: "application/rss+xml, application/atom+xml, application/xml, application/json, text/xml, */*",
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+async function fetchWithTimeout(url, timeoutMs = 10000, retries = 1) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept:
+            "application/rss+xml, application/atom+xml, application/xml, application/json, text/xml, */*",
+          "Accept-Language": "zh-HK,zh-TW;q=0.9,en-US;q=0.8,en;q=0.7",
+        },
+        signal: controller.signal,
+      });
+      if (res.ok) return res;
+      lastErr = new Error(`HTTP ${res.status}`);
+      // Only retry transient 5xx / 429 errors
+      if (res.status < 500 && res.status !== 429) {
+        throw lastErr;
+      }
+    } catch (err) {
+      lastErr = err;
+    } finally {
+      clearTimeout(timer);
     }
-    return res;
-  } finally {
-    clearTimeout(timer);
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 900));
+    }
   }
+  throw lastErr || new Error("Fetch failed");
 }
 
 async function fetchRssSource(source) {
@@ -120,6 +134,7 @@ async function fetchRssSource(source) {
         platformId: source.id,
         platformName: source.name,
         category: source.category,
+        lang: source.lang || "en",
         publishedAt: h.created_at || "",
         summary: h.points ? `Hacker News 熱度 ${h.points} pts · ${h.num_comments || 0} 則討論` : "",
       }))
@@ -153,6 +168,7 @@ async function fetchNewsNowSource(source) {
       platformId: source.id,
       platformName: source.name,
       category: source.category || "cn",
+      lang: source.lang || "zh",
       publishedAt: "",
       summary: "",
     }))

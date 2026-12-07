@@ -3,11 +3,9 @@ main = "src/index.js"
 compatibility_date = "2026-01-01"
 
 # 每日自動執行排程（UTC 時間）
-# "0 0 * * *"    = 每日香港/台北時間 08:00（早報）
-# "0 0,10 * * *" = 每日香港/台北時間 08:00 及 18:00（早晚兩報）
-# "0 * * * *"    = 每小時增量監控（有新關注新聞先推 Telegram）
+# 避開整點 00:00 全球 Cron 高峰期（避免 newsnow 上游整點 500），設於香港/台北時間 08:17
 [triggers]
-crons = ["0 0 * * *"]
+crons = ["17 0 * * *"]
 
 [vars]
 # 推播模式：
@@ -28,6 +26,10 @@ DASHBOARD_URL = "https://trendradar-edge.kcsolve.workers.dev"
 # 方式 2：用 Secrets 設定 AI_API_KEY + AI_API_BASE + AI_MODEL（OpenAI / Gemini 相容介面）
 ENABLE_AI_SUMMARY = "true"
 WORKERS_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+# 外語前置翻譯設定（批次打包＋KV 7 日快取，每日僅消耗極小部分免費額度，同時確保日韓英譯文準確）
+ENABLE_TRANSLATION = "true"
+TRANSLATE_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+MAX_TRANSLATE_BATCHES = "5"
 
 # Cloudflare KV（免費版每日 10 萬次讀取、1,000 次寫入；本程式每次只用 3 讀 3 寫）
 # 部署前先執行：npx wrangler kv namespace create TREND_KV

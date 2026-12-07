@@ -11,6 +11,8 @@ import {
 } from "../src/matcher.js";
 import { formatTelegramMessages, buildDashboardKeyboard } from "../src/telegram.js";
 import { selectDigestFocusItems } from "../src/ai.js";
+import { translateCollectedItems } from "../src/translator.js";
+import { buildStorylines } from "../src/storylines.js";
 import { analyzeBatchAuthenticity } from "../src/authenticity.js";
 import { renderDashboardHtml } from "../src/dashboard.js";
 import { KEYWORD_GROUPS, GLOBAL_FILTER_WORDS, INCIDENT_RULES, WEIGHT_CONFIG } from "../src/config.js";
@@ -215,9 +217,113 @@ test("classifyIncident isolates accidents/disasters/casualties and ignores figur
   // Incident should stay separated from main AI summary digest
   assert.equal(selectDigestFocusItems(dayRecord, { pushMode: "daily" }).length, 0);
 
-  // Dashboard places 意外／災難／事故 tab LAST
+  // Dashboard places 意外／災難／事故 tab LAST and includes original-text toggle UI
   const html = renderDashboardHtml();
   assert.ok(html.indexOf('data-tab="flagged"') < html.indexOf('data-tab="incidents"'));
+  assert.ok(html.includes("data-toggle-orig"));
+  assert.ok(html.includes("英文橋接"));
 });
+
+test("translateCollectedItems bridges non-English via English to Traditional Chinese and reuses cache", async () => {
+  let aiCalls = 0;
+  const mockEnv = {
+    ENABLE_TRANSLATION: "true",
+    AI: {
+      async run(model, payload) {
+        aiCalls += 1;
+        const input = JSON.parse(payload.messages[1].content);
+        if (input[0].lang === "ja") {
+          return {
+            response: JSON.stringify([
+              { i: 0, en: "Bank of Japan considers rate hike amid weak yen", zh: "日圓疲弱之際日本央行考慮加息" },
+            ]),
+          };
+        }
+        return {
+          response: JSON.stringify([
+            { i: 0, zh: "輝達公布新一代 AI 晶片架構" },
+          ]),
+        };
+      },
+    },
+  };
+
+  const sample = [
+    { title: "日銀 利上げ検討 円安受け", platformId: "nhk-news", platformName: "NHK 日本放送", category: "global", lang: "ja", rank: 1 },
+    { title: "NVIDIA unveils next-gen AI chip", platformId: "arstechnica", platformName: "Ars Technica", category: "global", lang: "en", rank: 2 },
+    { title: "恒指低開75點", platformId: "rthk-finance", platformName: "香港電台・財經", category: "hk", lang: "zh", rank: 1 },
+  ];
+
+  const first = await translateCollectedItems(mockEnv, sample, {});
+  assert.equal(aiCalls, 2);
+  assert.equal(first.items[0].title, "日圓疲弱之際日本央行考慮加息");
+  assert.equal(first.items[0].englishTitle, "Bank of Japan considers rate hike amid weak yen");
+  assert.equal(first.items[0].originalTitle, "日銀 利上げ検討 円安受け");
+  assert.equal(first.items[0].translated, true);
+  assert.equal(first.items[1].title, "輝達公布新一代 AI 晶片架構");
+  assert.equal(first.items[2].translated, false);
+
+  // Translated Japanese news now matches Traditional Chinese finance keyword group!
+  const { dayRecord } = aggregateDayData({
+    dateStr: "2026-12-05",
+    timeLabel: "09:50",
+    collectedItems: first.items,
+    sourceStats: [],
+    failedSources: [],
+    existingDay: null,
+    sentIndex: {},
+    keywordGroups: KEYWORD_GROUPS,
+    globalFilterWords: GLOBAL_FILTER_WORDS,
+    incidentRules: INCIDENT_RULES,
+    weightConfig: WEIGHT_CONFIG,
+  });
+  const nhkItem = dayRecord.allNews.find((i) => i.platformId === "nhk-news");
+  assert.ok(nhkItem.matchedGroups.includes("港股・美股・宏觀財經"));
+
+  // Second run reuses trans_cache with 0 AI calls!
+  aiCalls = 0;
+  const second = await translateCollectedItems(mockEnv, sample, first.updatedCache);
+  assert.equal(aiCalls, 0);
+  assert.equal(second.stats.cachedHits, 2);
+  assert.equal(second.items[0].title, "日圓疲弱之際日本央行考慮加息");
+});
+
+test("buildStorylines groups same-protagonist follow-ups and collapses multi-day carryovers", () => {
+  const day1 = {
+    date: "2026-12-05",
+    allNews: [
+      { fp: "nv1", title: "黃仁勳出席美國參議院聽證會回應晶片出口", platformName: "華爾街見聞", category: "cn", weight: 20 },
+      { fp: "carry1", title: "NSA建議立即轉換為量子安全加密", platformName: "Ars Technica", category: "global", weight: 12 },
+    ],
+  };
+  const day2 = {
+    date: "2026-12-07",
+    allNews: [
+      { fp: "nv2", title: "美司法部長：沒證據表明Nvidia或黃仁勳涉嫌犯罪", platformName: "香港電台・國際", category: "hk", weight: 18 },
+      { fp: "carry1", title: "NSA建議立即轉換為量子安全加密", platformName: "Ars Technica", category: "global", weight: 12 },
+      { fp: "cyb2", title: "量子加密成為全球網絡安全焦點", platformName: "BBC World", category: "global", weight: 14 },
+    ],
+  };
+
+  const result = buildStorylines([day2, day1]);
+  assert.equal(result.latestDate, "2026-12-07");
+  assert.equal(result.stats.latestNewStories, 2);
+  assert.equal(result.stats.latestCarryover, 1);
+
+  const nv = result.storylines.find((s) => s.id === "nvidia");
+  assert.ok(nv);
+  assert.equal(nv.statusType, "evolving");
+  assert.equal(nv.newTodayCount, 1);
+  assert.equal(nv.timeline[0].relation, "new_followup");
+  assert.equal(nv.timeline[1].relation, "past");
+
+  const cyb = result.storylines.find((s) => s.id === "cyber-quantum");
+  assert.ok(cyb);
+  const carryNode = cyb.timeline.find((n) => n.fp === "carry1");
+  assert.equal(carryNode.relation, "carryover");
+  assert.equal(carryNode.daysPersisted, 2);
+});
+
+
 
 

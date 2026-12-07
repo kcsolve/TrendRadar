@@ -12,12 +12,16 @@ import {
   WEIGHT_CONFIG,
 } from "./config.js";
 import { collectAllSources } from "./collectors.js";
+import { translateCollectedItems } from "./translator.js";
 import { aggregateDayData } from "./matcher.js";
+import { buildStorylines } from "./storylines.js";
 import { selectDigestFocusItems, generateAiDigest } from "./ai.js";
 import { sendTelegramDigest } from "./telegram.js";
 import {
   loadSentIndex,
   saveSentIndex,
+  loadTranslationCache,
+  saveTranslationCache,
   loadDayRecord,
   loadManifest,
   saveDayAndManifest,
@@ -46,16 +50,27 @@ export async function runPipeline(env, options = {}) {
 
   const { dateStr, timeLabel } = getLocalDateAndTime(offsetHours);
 
-  // 1. 並行抓取香港 RSS + 海外英文 RSS + NewsNow 熱榜
-  const { items, sourceStats, failedSources } = await collectAllSources(SOURCES);
+  // 1. 並行抓取香港 RSS + 海外多語種 RSS（日／韓／英） + NewsNow 熱榜
+  const { items: rawItems, sourceStats, failedSources } = await collectAllSources(SOURCES);
 
-  // 2. 讀取 KV 去重索引與當日已有記錄（僅 2 次 KV Read）
-  const [sentIndex, existingDay] = await Promise.all([
+  // 2. 讀取 KV 去重索引、翻譯快取、manifest 與當日／前一日記錄（用於標記跨日舊聞延續）
+  const [sentIndex, transCache, existingDay, manifest] = await Promise.all([
     loadSentIndex(env),
+    loadTranslationCache(env),
     loadDayRecord(env, dateStr),
+    loadManifest(env),
   ]);
 
-  // 3. 關鍵字過濾、意外／災難獨立分類、複合權重計算與增量標記
+  const prevDateMeta = (manifest?.dates || []).find((d) => d.date < dateStr);
+  const previousDay = prevDateMeta ? await loadDayRecord(env, prevDateMeta.date) : null;
+  const previousDayFps = new Set((previousDay?.allNews || []).map((i) => i.fp));
+
+  // 3. 外語先翻譯成繁體中文（非英文先橋接譯成英文），再進入後續所有分析流程
+  const activeTransCache = options.retranslate ? {} : transCache;
+  const translationRes = await translateCollectedItems(env, rawItems, activeTransCache);
+  const items = translationRes.items;
+
+  // 4. 關鍵字過濾、意外／災難獨立分類、跨語種多源驗證、複合權重計算與增量標記
   const { dayRecord, newlyMatchedItems } = aggregateDayData({
     dateStr,
     timeLabel,
@@ -63,6 +78,7 @@ export async function runPipeline(env, options = {}) {
     sourceStats,
     failedSources,
     existingDay,
+    previousDayFps,
     sentIndex,
     keywordGroups: KEYWORD_GROUPS,
     globalFilterWords: GLOBAL_FILTER_WORDS,
@@ -70,7 +86,7 @@ export async function runPipeline(env, options = {}) {
     weightConfig: WEIGHT_CONFIG,
   });
 
-  // 4. 均衡挑選全網多領域焦點（香港／海外／內地＋風險項目）並生成 AI 摘要與風向排查
+  // 5. 均衡挑選全網多領域焦點（香港／海外／內地＋風險項目）並生成 AI 摘要與風向排查
   const focusItems = selectDigestFocusItems(dayRecord, { pushMode, maxItems: 42 });
 
   let aiError = null;
@@ -83,7 +99,7 @@ export async function runPipeline(env, options = {}) {
     }
   }
 
-  // 5. 發送 Telegram 推播（僅發放全網 AI 摘要 + 底部看板直達按鈕）
+  // 6. 發送 Telegram 推播（僅發放全網 AI 摘要 + 底部看板直達按鈕）
   let telegramResult = { sent: false, reason: "Skipped by option", count: 0 };
   if (shouldPushTelegram) {
     telegramResult = await sendTelegramDigest(env, {
@@ -94,7 +110,7 @@ export async function runPipeline(env, options = {}) {
     });
   }
 
-  // 6. 寫入 KV（去重指紋 + 當日快照 + 日期索引，僅 3 次 KV Write）
+  // 7. 寫入 KV（當日快照 + 日期索引 + 去重指紋 + 翻譯快取，僅 3–4 次 KV Write）
   const sentFingerprints = telegramResult.sent
     ? focusItems.map((i) => i.fp)
     : [];
@@ -104,6 +120,9 @@ export async function runPipeline(env, options = {}) {
     sentFingerprints.length > 0
       ? saveSentIndex(env, sentIndex, sentFingerprints)
       : Promise.resolve(),
+    translationRes.cacheDirty
+      ? saveTranslationCache(env, translationRes.updatedCache)
+      : Promise.resolve(),
   ]);
 
   return {
@@ -112,6 +131,7 @@ export async function runPipeline(env, options = {}) {
     time: timeLabel,
     pushMode,
     summary: dayRecord.summary,
+    translation: translationRes.stats,
     failedSources,
     hasAiDigest: Boolean(dayRecord.aiDigest && dayRecord.aiDigest.text),
     aiModel: dayRecord.aiDigest?.model || null,
@@ -173,6 +193,15 @@ export default {
       return jsonResponse(manifest);
     }
 
+    if (pathname === "/api/storylines") {
+      const daysParam = Math.min(7, Math.max(2, Number(url.searchParams.get("days") || 5)));
+      const manifest = await loadManifest(env);
+      const targetDates = (manifest.dates || []).slice(0, daysParam).map((d) => d.date);
+      const records = await Promise.all(targetDates.map((d) => loadDayRecord(env, d)));
+      const result = buildStorylines(records);
+      return jsonResponse(result);
+    }
+
     if (pathname === "/api/day") {
       const requested = url.searchParams.get("date");
       let dateStr = requested;
@@ -201,9 +230,11 @@ export default {
 
       const pushParam = url.searchParams.get("push");
       const modeParam = url.searchParams.get("mode");
+      const retranslateParam = url.searchParams.get("retranslate");
       const result = await runPipeline(env, {
         pushTelegram: pushParam !== "false",
         pushMode: modeParam || undefined,
+        retranslate: retranslateParam === "true",
         originUrl: url.origin,
       });
       return jsonResponse(result);

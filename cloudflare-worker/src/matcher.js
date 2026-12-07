@@ -123,6 +123,7 @@ export function aggregateDayData({
   sourceStats,
   failedSources,
   existingDay,
+  previousDayFps,
   sentIndex,
   keywordGroups,
   globalFilterWords,
@@ -134,7 +135,7 @@ export function aggregateDayData({
   // Seed with existing day items (if any)
   if (existingDay && Array.isArray(existingDay.allNews)) {
     for (const item of existingDay.allNews) {
-      const fp = item.fp || fingerprintNews(item.platformId, item.title);
+      const fp = item.fp || fingerprintNews(item.platformId, item.originalTitle || item.title);
       map.set(fp, { ...item, fp, isNewInBatch: false });
     }
   }
@@ -142,10 +143,18 @@ export function aggregateDayData({
   const newlyMatchedItems = [];
 
   for (const raw of collectedItems) {
-    const fp = fingerprintNews(raw.platformId, raw.title);
-    const matchedGroups = matchKeywordGroups(raw.title, keywordGroups, globalFilterWords);
-    const incident = classifyIncident(raw.title, incidentRules);
+    const originalTitle = raw.originalTitle || raw.title;
+    const englishTitle = raw.englishTitle || "";
+    const sourceLang = raw.sourceLang || raw.lang || "zh";
+    const translated = Boolean(raw.translated);
+    const fp = fingerprintNews(raw.platformId, originalTitle);
+
+    // Match rules against the translated Chinese title (plus English/original brand names as fallback)
+    const matchText = [raw.title, englishTitle, originalTitle].filter(Boolean).join(" ");
+    const matchedGroups = matchKeywordGroups(matchText, keywordGroups, globalFilterWords);
+    const incident = classifyIncident(matchText, incidentRules);
     const alreadySent = Boolean(sentIndex && sentIndex[fp]);
+    const isCarryover = Boolean(previousDayFps && previousDayFps.has(fp));
     const isRelevant = matchedGroups.length > 0 || incident.isIncident;
 
     if (!map.has(fp)) {
@@ -153,6 +162,10 @@ export function aggregateDayData({
       const entry = {
         fp,
         title: raw.title,
+        originalTitle,
+        englishTitle,
+        sourceLang,
+        translated,
         url: raw.url || raw.mobileUrl || "",
         platformId: raw.platformId,
         platformName: raw.platformName,
@@ -167,6 +180,7 @@ export function aggregateDayData({
         matchedGroups,
         isIncident: incident.isIncident,
         incidentSubtypes: incident.subtypes,
+        isCarryover,
         weight: calculateWeight(ranks, 1, weightConfig),
         isNewInBatch: !alreadySent,
       };
@@ -184,6 +198,14 @@ export function aggregateDayData({
       entry.bestRank = entry.ranks[0];
       entry.count += 1;
       entry.lastTime = timeLabel;
+      // Upgrade title if newly translated
+      if (translated && raw.title) {
+        entry.title = raw.title;
+        entry.originalTitle = originalTitle;
+        entry.englishTitle = englishTitle || entry.englishTitle || "";
+        entry.sourceLang = sourceLang;
+        entry.translated = true;
+      }
       if (!entry.url && (raw.url || raw.mobileUrl)) {
         entry.url = raw.url || raw.mobileUrl;
       }

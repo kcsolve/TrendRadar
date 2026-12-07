@@ -70,9 +70,12 @@ export function selectDigestFocusItems(dayRecord, { pushMode = "daily", maxItems
     return true;
   };
 
-  // Prioritize matched focus items within each category, then by weight
+  // Prioritize genuinely NEW stories today (!isCarryover), then matched focus items, then weight
   const rankWithinCat = (items) =>
     items.slice().sort((a, b) => {
+      const aFresh = a.isCarryover ? 0 : 1;
+      const bFresh = b.isCarryover ? 0 : 1;
+      if (bFresh !== aFresh) return bFresh - aFresh;
       const am = a.matchedGroups?.length > 0 ? 1 : 0;
       const bm = b.matchedGroups?.length > 0 ? 1 : 0;
       if (bm !== am) return bm - am;
